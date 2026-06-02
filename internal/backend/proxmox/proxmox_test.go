@@ -320,6 +320,10 @@ func TestBuildCreateVMValuesUsesRequestedHardware(t *testing.T) {
 	cfg.Hardware.Proxmox.DiskIOThread = true
 	cfg.Hardware.Proxmox.CPUType = "x86-64-v3"
 	cfg.Hardware.Proxmox.PreEnrolledKeys = true
+	balloonMB := 0
+	allowKSM := false
+	cfg.Hardware.Proxmox.Memory.BalloonMB = &balloonMB
+	cfg.Hardware.Proxmox.Memory.AllowKSM = &allowKSM
 	cfg.Proxmox.Bridge = "vmbr1"
 
 	values, err := BuildCreateVMValues(cfg, 123, "local:iso/installer.iso")
@@ -327,28 +331,53 @@ func TestBuildCreateVMValuesUsesRequestedHardware(t *testing.T) {
 		t.Fatalf("BuildCreateVMValues returned error: %v", err)
 	}
 	want := map[string]string{
-		"vmid":     "123",
-		"name":     "ubuntu-template",
-		"cores":    "4",
-		"memory":   "8192",
-		"ostype":   "l26",
-		"machine":  "q35",
-		"cpu":      "x86-64-v3",
-		"scsihw":   "virtio-scsi-single",
-		"net0":     "e1000e,bridge=vmbr1",
-		"ide2":     "local:iso/installer.iso,media=cdrom",
-		"scsi0":    "vms:20,format=qcow2,iothread=1",
-		"boot":     "order=ide2;scsi0",
-		"serial0":  "socket",
-		"vga":      "serial0",
-		"bios":     "ovmf",
-		"efidisk0": "vms:1,format=qcow2,efitype=4m,pre-enrolled-keys=1",
-		"agent":    "1",
-		"onboot":   "0",
+		"vmid":      "123",
+		"name":      "ubuntu-template",
+		"cores":     "4",
+		"memory":    "8192",
+		"balloon":   "0",
+		"allow-ksm": "0",
+		"ostype":    "l26",
+		"machine":   "q35",
+		"cpu":       "x86-64-v3",
+		"scsihw":    "virtio-scsi-single",
+		"net0":      "e1000e,bridge=vmbr1",
+		"ide2":      "local:iso/installer.iso,media=cdrom",
+		"scsi0":     "vms:20,format=qcow2,iothread=1",
+		"boot":      "order=ide2;scsi0",
+		"serial0":   "socket",
+		"vga":       "serial0",
+		"bios":      "ovmf",
+		"efidisk0":  "vms:1,format=qcow2,efitype=4m,pre-enrolled-keys=1",
+		"agent":     "1",
+		"onboot":    "0",
 	}
 	for key, wantValue := range want {
 		if got := values.Get(key); got != wantValue {
 			t.Fatalf("values[%s] = %q, want %q\nall values: %v", key, got, wantValue, values)
+		}
+	}
+}
+
+func TestBuildFinalizeVMValuesSerializesProxmoxMemoryHardware(t *testing.T) {
+	cfg := testProxmoxConfig()
+	balloonMB := 0
+	allowKSM := false
+	cfg.Hardware.Proxmox.Memory.BalloonMB = &balloonMB
+	cfg.Hardware.Proxmox.Memory.AllowKSM = &allowKSM
+
+	values, err := BuildFinalizeVMValues(cfg)
+	if err != nil {
+		t.Fatalf("BuildFinalizeVMValues returned error: %v", err)
+	}
+	want := map[string]string{
+		"balloon":   "0",
+		"allow-ksm": "0",
+		"delete":    "ide2,serial0,shares",
+	}
+	for key, wantValue := range want {
+		if got := values.Get(key); got != wantValue {
+			t.Fatalf("values[%s] = %q, want %q; all values: %v", key, got, wantValue, values)
 		}
 	}
 }

@@ -456,6 +456,7 @@ func BuildCreateVMValues(cfg Config, vmid int, installerVolumeID string) (url.Va
 	values.Set("name", connection.Name)
 	values.Set("cores", strconv.Itoa(hardware.VCPU))
 	values.Set("memory", strconv.Itoa(hardware.MemoryMB))
+	setProxmoxMemoryValues(values, hardware.Proxmox.Memory)
 	values.Set("ostype", hardware.Proxmox.OSType)
 	values.Set("machine", hardware.Proxmox.Machine)
 	values.Set("cpu", hardware.Proxmox.CPUType)
@@ -499,7 +500,42 @@ func BuildFinalizeVMValues(cfg Config) (url.Values, error) {
 	values.Set("vga", "std")
 	values.Set("cores", strconv.Itoa(hardware.VCPU))
 	values.Set("memory", strconv.Itoa(hardware.MemoryMB))
+	setProxmoxMemoryValues(values, hardware.Proxmox.Memory)
+	if hardware.Proxmox.Memory.BalloonMB != nil && *hardware.Proxmox.Memory.BalloonMB == 0 {
+		values.Set("delete", appendDeleteValue(values.Get("delete"), "shares"))
+	}
 	return values, nil
+}
+
+func setProxmoxMemoryValues(values url.Values, memory common.ProxmoxMemoryConfig) {
+	if memory.BalloonMB != nil {
+		values.Set("balloon", strconv.Itoa(*memory.BalloonMB))
+	}
+	if memory.AllowKSM != nil {
+		values.Set("allow-ksm", boolString(*memory.AllowKSM))
+	}
+}
+
+func appendDeleteValue(current string, names ...string) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, part := range strings.Split(current, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		parts = append(parts, part)
+	}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		parts = append(parts, name)
+	}
+	return strings.Join(parts, ",")
 }
 
 func printCreateVMRequestDetails(cfg Config, vmid int, installerVolumeID string, values url.Values) {

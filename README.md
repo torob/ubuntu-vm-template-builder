@@ -296,6 +296,8 @@ Proxmox hardware config options:
 | `proxmox.disk_interface` | No | `scsi` | Guest disk bus. Supported values are `scsi`, `sata`, `virtio`, and `ide`. |
 | `proxmox.disk_format` | No | `raw` | Disk format requested from Proxmox. Supported values are `raw`, `qcow2`, and `vmdk`; storage capabilities still apply. |
 | `proxmox.disk_io_thread` | No | `false` | Enables Proxmox `iothread=1` for the main VM disk. Requires `disk_interface: virtio`, or `disk_interface: scsi` with `scsi_controller: virtio-scsi-single`. |
+| `proxmox.memory.balloon_mb` | No | unset | Proxmox balloon memory in MiB. Set `0` to disable memory ballooning. |
+| `proxmox.memory.allow_ksm` | No | unset | Enables or disables per-VM KSM when supported by Proxmox. Set `false` to disable KSM for the VM. |
 | `proxmox.cpu_type` | No | `host` | CPU type passed to Proxmox, such as `host` or `x86-64-v3`. |
 | `proxmox.machine` | No | `q35` | Proxmox machine type. |
 | `proxmox.ostype` | No | `l26` | Proxmox guest OS type. |

@@ -277,6 +277,9 @@ proxmox:
   disk_interface: SCSI
   disk_format: QCOW2
   disk_io_thread: true
+  memory:
+    balloon_mb: 0
+    allow_ksm: false
   cpu_type: " x86-64-v3 "
   machine: " q35 "
   ostype: " l26 "
@@ -301,7 +304,7 @@ proxmox:
 	if cfg.VCenter.SCSIController != "lsilogic-sas" || cfg.VCenter.NetworkAdapter != "e1000e" || cfg.VCenter.Network != "VM Network" || cfg.VCenter.DiskProvisioning != VCenterDiskProvisioningThickEagerZeroed || cfg.VCenter.Compatibility != "vmx-21" || cfg.VCenter.GuestOSID != "otherLinux64Guest" || !cfg.VCenter.ReserveAllGuestMemory || cfg.VCenter.OutputType != VCenterOutputTypeVM {
 		t.Fatalf("custom vcenter hardware config = %+v", cfg.VCenter)
 	}
-	if cfg.Proxmox.Bridge != "vmbr1" || cfg.Proxmox.NetworkAdapter != "e1000e" || cfg.Proxmox.SCSIController != "virtio-scsi-single" || cfg.Proxmox.DiskInterface != "scsi" || cfg.Proxmox.DiskFormat != "qcow2" || !cfg.Proxmox.DiskIOThread || cfg.Proxmox.CPUType != "x86-64-v3" || cfg.Proxmox.Machine != "q35" || cfg.Proxmox.OSType != "l26" || cfg.Proxmox.EFIType != "2m" || !cfg.Proxmox.PreEnrolledKeys || cfg.Proxmox.OutputType != ProxmoxOutputTypeVM {
+	if cfg.Proxmox.Bridge != "vmbr1" || cfg.Proxmox.NetworkAdapter != "e1000e" || cfg.Proxmox.SCSIController != "virtio-scsi-single" || cfg.Proxmox.DiskInterface != "scsi" || cfg.Proxmox.DiskFormat != "qcow2" || !cfg.Proxmox.DiskIOThread || cfg.Proxmox.Memory.BalloonMB == nil || *cfg.Proxmox.Memory.BalloonMB != 0 || cfg.Proxmox.Memory.AllowKSM == nil || *cfg.Proxmox.Memory.AllowKSM || cfg.Proxmox.CPUType != "x86-64-v3" || cfg.Proxmox.Machine != "q35" || cfg.Proxmox.OSType != "l26" || cfg.Proxmox.EFIType != "2m" || !cfg.Proxmox.PreEnrolledKeys || cfg.Proxmox.OutputType != ProxmoxOutputTypeVM {
 		t.Fatalf("custom proxmox hardware config = %+v", cfg.Proxmox)
 	}
 }

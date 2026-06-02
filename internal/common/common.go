@@ -73,18 +73,24 @@ type VCenterHardwareConfig struct {
 }
 
 type ProxmoxHardwareConfig struct {
-	Bridge          string `yaml:"bridge"`
-	NetworkAdapter  string `yaml:"network_adapter"`
-	SCSIController  string `yaml:"scsi_controller"`
-	DiskInterface   string `yaml:"disk_interface"`
-	DiskFormat      string `yaml:"disk_format"`
-	DiskIOThread    bool   `yaml:"disk_io_thread"`
-	CPUType         string `yaml:"cpu_type"`
-	Machine         string `yaml:"machine"`
-	OSType          string `yaml:"ostype"`
-	EFIType         string `yaml:"efi_type"`
-	PreEnrolledKeys bool   `yaml:"pre_enrolled_keys"`
-	OutputType      string `yaml:"output_type"`
+	Bridge          string              `yaml:"bridge"`
+	NetworkAdapter  string              `yaml:"network_adapter"`
+	SCSIController  string              `yaml:"scsi_controller"`
+	DiskInterface   string              `yaml:"disk_interface"`
+	DiskFormat      string              `yaml:"disk_format"`
+	DiskIOThread    bool                `yaml:"disk_io_thread"`
+	Memory          ProxmoxMemoryConfig `yaml:"memory"`
+	CPUType         string              `yaml:"cpu_type"`
+	Machine         string              `yaml:"machine"`
+	OSType          string              `yaml:"ostype"`
+	EFIType         string              `yaml:"efi_type"`
+	PreEnrolledKeys bool                `yaml:"pre_enrolled_keys"`
+	OutputType      string              `yaml:"output_type"`
+}
+
+type ProxmoxMemoryConfig struct {
+	BalloonMB *int  `yaml:"balloon_mb"`
+	AllowKSM  *bool `yaml:"allow_ksm"`
 }
 
 func DefaultHardwareConfig() HardwareConfig {
@@ -228,6 +234,9 @@ func (c HardwareConfig) Validate() error {
 	}
 	if !isOneOf(c.Proxmox.DiskFormat, "raw", "qcow2", "vmdk") {
 		return errors.New("proxmox.disk_format must be one of raw, qcow2, vmdk")
+	}
+	if c.Proxmox.Memory.BalloonMB != nil && *c.Proxmox.Memory.BalloonMB < 0 {
+		return errors.New("proxmox.memory.balloon_mb must be greater than or equal to zero")
 	}
 	if strings.TrimSpace(c.Proxmox.CPUType) == "" {
 		return errors.New("proxmox.cpu_type must not be empty")
