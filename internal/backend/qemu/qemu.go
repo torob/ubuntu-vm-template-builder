@@ -528,8 +528,8 @@ func (i *Installer) QEMUArgs(seedISOPath, kernelPath, initrdPath string) ([]stri
 		args = append(args, firmwareArgs...)
 	}
 
+	args = append(args, i.systemDiskArgs()...)
 	args = append(args,
-		"-drive", fmt.Sprintf("file=%s,format=%s,cache=none,if=%s", i.imagePath, i.diskFmt, i.hardware.QEMU.DiskInterface),
 		"-drive", fmt.Sprintf("file=%s,format=raw,readonly=on,if=%s", i.activeISO(), i.hardware.QEMU.ISOInterface),
 		"-drive", fmt.Sprintf("file=%s,format=raw,readonly=on,if=%s", seedISOPath, i.hardware.QEMU.ISOInterface),
 		"-kernel", kernelPath,
@@ -537,6 +537,26 @@ func (i *Installer) QEMUArgs(seedISOPath, kernelPath, initrdPath string) ([]stri
 		"-append", "autoinstall console=ttyS0,115200n8 ---",
 	)
 	return args, nil
+}
+
+func (i *Installer) systemDiskArgs() []string {
+	if i.hardware.QEMU.DiskInterface != "scsi" {
+		return []string{
+			"-drive", fmt.Sprintf("file=%s,format=%s,cache=none,if=%s", i.imagePath, i.diskFmt, i.hardware.QEMU.DiskInterface),
+		}
+	}
+
+	args := make([]string, 0, 8)
+	controller := "virtio-scsi-pci,id=scsi0"
+	if i.hardware.QEMU.SCSIController == "virtio-scsi-single" {
+		args = append(args, "-object", "iothread,id=iothread0")
+		controller += ",iothread=iothread0"
+	}
+	return append(args,
+		"-device", controller,
+		"-drive", fmt.Sprintf("if=none,id=osdisk,file=%s,format=%s,cache=none", i.imagePath, i.diskFmt),
+		"-device", "scsi-hd,drive=osdisk,bus=scsi0.0,channel=0,scsi-id=0,lun=0",
+	)
 }
 
 func (i *Installer) prepareInstallerISO(ctx context.Context) error {
@@ -660,8 +680,11 @@ func (i *Installer) Install() bool {
 }
 
 func (i *Installer) bootCommandHint() string {
-	diskDrive := fmt.Sprintf("-drive file=%s,format=%s,if=%s", i.imagePath, i.diskFmt, i.hardware.QEMU.DiskInterface)
 	if common.NormalizeBootFirmware(i.hardware.BootFirmware) != common.BootFirmwareUEFI {
+		if i.hardware.QEMU.DiskInterface == "scsi" {
+			return fmt.Sprintf("qemu-system-x86_64 --enable-kvm -m %d %s", i.hardware.MemoryMB, strings.Join(i.systemDiskArgs(), " "))
+		}
+		diskDrive := fmt.Sprintf("-drive file=%s,format=%s,if=%s", i.imagePath, i.diskFmt, i.hardware.QEMU.DiskInterface)
 		return fmt.Sprintf("qemu-system-x86_64 --enable-kvm -m %d %s", i.hardware.MemoryMB, diskDrive)
 	}
 

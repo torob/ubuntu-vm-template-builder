@@ -172,6 +172,7 @@ qemu:
   cpu_model: host
   disk_interface: virtio
   iso_interface: virtio
+  scsi_controller: virtio-scsi-pci
 vcenter:
   scsi_controller: pvscsi
   network_adapter: vmxnet3
@@ -219,7 +220,29 @@ QEMU hardware config options:
 | --- | --- | --- | --- |
 | `qemu.cpu_model` | No | `host` | CPU model passed to QEMU. |
 | `qemu.disk_interface` | No | `virtio` | Disk interface. Supported values are `virtio`, `ide`, `scsi`, and `sata`. |
-| `qemu.iso_interface` | No | `virtio` | Installer ISO interface. Supported values are `virtio`, `ide`, `scsi`, and `sata`. |
+| `qemu.iso_interface` | No | `virtio` | Installer and NoCloud ISO interface. Supported values are `virtio`, `ide`, and `sata`; SCSI ISO media is rejected. |
+| `qemu.scsi_controller` | No | `virtio-scsi-pci` | Root-disk SCSI controller. Supported values are `virtio-scsi-pci` and `virtio-scsi-single`. |
+
+To install the root disk through VirtIO-SCSI while keeping both ISO images on
+VirtIO, use:
+
+```yaml
+qemu:
+  cpu_model: host
+  disk_interface: scsi
+  scsi_controller: virtio-scsi-single
+  iso_interface: virtio
+```
+
+`virtio-scsi-single` is a friendly Proxmox-style value. QEMU receives a native
+`virtio-scsi-pci` controller with a dedicated I/O thread. The
+`virtio-scsi-pci` value uses the native controller without that dedicated
+thread. In both cases, the root image is attached as `scsi-hd`, so Linux sees
+the disk as `/dev/sda`.
+
+The disk image does not permanently encode its attachment bus. Consumers must
+also attach the completed image with `virtio-scsi-pci` and `scsi-hd`; attaching
+it as VirtIO block exposes it as `/dev/vda` instead.
 
 vCenter hardware config options:
 

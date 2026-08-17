@@ -116,6 +116,7 @@ func TestHardwareConfigExampleCommands(t *testing.T) {
 				"cpu_model: host",
 				"disk_interface: virtio",
 				"iso_interface: virtio",
+				"scsi_controller: virtio-scsi-pci",
 			},
 			absent: []string{"vcenter:"},
 		},

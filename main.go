@@ -835,8 +835,10 @@ func printQEMUHardwareConfigExample(out io.Writer) {
 	fmt.Fprintln(out, "  cpu_model: host")
 	fmt.Fprintln(out, "  # disk_interface: virtio, ide, scsi, or sata")
 	fmt.Fprintln(out, "  disk_interface: virtio")
-	fmt.Fprintln(out, "  # iso_interface: virtio, ide, scsi, or sata")
+	fmt.Fprintln(out, "  # iso_interface: virtio, ide, or sata; SCSI ISO media is not supported")
 	fmt.Fprintln(out, "  iso_interface: virtio")
+	fmt.Fprintln(out, "  # scsi_controller: virtio-scsi-pci or virtio-scsi-single")
+	fmt.Fprintln(out, "  scsi_controller: virtio-scsi-pci")
 }
 
 func printVCenterHardwareConfigExample(out io.Writer) {

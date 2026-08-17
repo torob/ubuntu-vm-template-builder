@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	DefaultBootFirmware = "uefi"
-	BootFirmwareUEFI    = "uefi"
-	BootFirmwareBIOS    = "bios"
-	FallbackName        = "ubuntu-vm-template-builder"
+	DefaultBootFirmware       = "uefi"
+	BootFirmwareUEFI          = "uefi"
+	BootFirmwareBIOS          = "bios"
+	FallbackName              = "ubuntu-vm-template-builder"
+	DefaultQEMUSCSIController = "virtio-scsi-pci"
 
 	DefaultVCenterGuestOSID = "ubuntu64Guest"
 
@@ -56,9 +57,10 @@ type HardwareConfig struct {
 }
 
 type QEMUHardwareConfig struct {
-	CPUModel      string `yaml:"cpu_model"`
-	DiskInterface string `yaml:"disk_interface"`
-	ISOInterface  string `yaml:"iso_interface"`
+	CPUModel       string `yaml:"cpu_model"`
+	DiskInterface  string `yaml:"disk_interface"`
+	ISOInterface   string `yaml:"iso_interface"`
+	SCSIController string `yaml:"scsi_controller"`
 }
 
 type VCenterHardwareConfig struct {
@@ -99,9 +101,10 @@ func DefaultHardwareConfig() HardwareConfig {
 		VCPU:         2,
 		MemoryMB:     2048,
 		QEMU: QEMUHardwareConfig{
-			CPUModel:      "host",
-			DiskInterface: "virtio",
-			ISOInterface:  "virtio",
+			CPUModel:       "host",
+			DiskInterface:  "virtio",
+			ISOInterface:   "virtio",
+			SCSIController: DefaultQEMUSCSIController,
 		},
 		VCenter: VCenterHardwareConfig{
 			SCSIController:   "pvscsi",
@@ -156,6 +159,7 @@ func (c HardwareConfig) Normalize() HardwareConfig {
 	c.QEMU.CPUModel = strings.TrimSpace(c.QEMU.CPUModel)
 	c.QEMU.DiskInterface = strings.ToLower(strings.TrimSpace(c.QEMU.DiskInterface))
 	c.QEMU.ISOInterface = strings.ToLower(strings.TrimSpace(c.QEMU.ISOInterface))
+	c.QEMU.SCSIController = strings.ToLower(strings.TrimSpace(c.QEMU.SCSIController))
 	c.VCenter.SCSIController = strings.ToLower(strings.TrimSpace(c.VCenter.SCSIController))
 	c.VCenter.NetworkAdapter = strings.ToLower(strings.TrimSpace(c.VCenter.NetworkAdapter))
 	c.VCenter.Network = strings.TrimSpace(c.VCenter.Network)
@@ -199,8 +203,17 @@ func (c HardwareConfig) Validate() error {
 	if !isOneOf(c.QEMU.DiskInterface, "virtio", "ide", "scsi", "sata") {
 		return errors.New("qemu.disk_interface must be one of virtio, ide, scsi, sata")
 	}
-	if !isOneOf(c.QEMU.ISOInterface, "virtio", "ide", "scsi", "sata") {
-		return errors.New("qemu.iso_interface must be one of virtio, ide, scsi, sata")
+	if strings.TrimSpace(c.QEMU.SCSIController) == "" {
+		return errors.New("qemu.scsi_controller must not be empty")
+	}
+	if !isOneOf(c.QEMU.SCSIController, "virtio-scsi-pci", "virtio-scsi-single") {
+		return errors.New("qemu.scsi_controller must be one of virtio-scsi-pci, virtio-scsi-single")
+	}
+	if c.QEMU.ISOInterface == "scsi" {
+		return errors.New("qemu.iso_interface scsi is not supported; use virtio, ide, or sata")
+	}
+	if !isOneOf(c.QEMU.ISOInterface, "virtio", "ide", "sata") {
+		return errors.New("qemu.iso_interface must be one of virtio, ide, sata")
 	}
 	if !isOneOf(c.VCenter.SCSIController, "pvscsi", "lsilogic", "buslogic", "lsilogic-sas") {
 		return errors.New("vcenter.scsi_controller must be one of pvscsi, lsilogic, buslogic, lsilogic-sas")

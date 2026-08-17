@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -117,14 +118,47 @@ func TestQEMUArgsUseNographicSerialConsole(t *testing.T) {
 	}
 }
 
-func TestQEMUArgsUseHardwareConfig(t *testing.T) {
+func TestQEMUArgsDefaultVirtioUnchanged(t *testing.T) {
+	hardware := common.DefaultHardwareConfig()
+	hardware.BootFirmware = common.BootFirmwareBIOS
+	installer := &Installer{
+		ubuntuISO: "ubuntu.iso",
+		imagePath: "output.img",
+		diskFmt:   "raw",
+		hardware:  hardware,
+	}
+
+	got, err := installer.QEMUArgs("seed.iso", "vmlinuz", "initrd")
+	if err != nil {
+		t.Fatalf("QEMUArgs returned error: %v", err)
+	}
+	want := []string{
+		"--enable-kvm",
+		"-cpu", "host",
+		"-smp", "2",
+		"-no-reboot",
+		"-m", "2048",
+		"-nographic",
+		"-drive", "file=output.img,format=raw,cache=none,if=virtio",
+		"-drive", "file=ubuntu.iso,format=raw,readonly=on,if=virtio",
+		"-drive", "file=seed.iso,format=raw,readonly=on,if=virtio",
+		"-kernel", "vmlinuz",
+		"-initrd", "initrd",
+		"-append", "autoinstall console=ttyS0,115200n8 ---",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("default QEMU args changed:\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestQEMUArgsUseVirtioSCSISingle(t *testing.T) {
 	hardware := common.DefaultHardwareConfig()
 	hardware.BootFirmware = common.BootFirmwareBIOS
 	hardware.VCPU = 6
 	hardware.MemoryMB = 12288
 	hardware.QEMU.CPUModel = "max"
 	hardware.QEMU.DiskInterface = "scsi"
-	hardware.QEMU.ISOInterface = "sata"
+	hardware.QEMU.SCSIController = "virtio-scsi-single"
 	installer := &Installer{
 		ubuntuISO: "ubuntu.iso",
 		imagePath: "output.qcow2",
@@ -141,13 +175,92 @@ func TestQEMUArgsUseHardwareConfig(t *testing.T) {
 		{"-cpu", "max"},
 		{"-smp", "6"},
 		{"-m", "12288"},
-		{"-drive", "file=output.qcow2,format=qcow2,cache=none,if=scsi"},
-		{"-drive", "file=ubuntu.iso,format=raw,readonly=on,if=sata"},
-		{"-drive", "file=seed.iso,format=raw,readonly=on,if=sata"},
+		{"-object", "iothread,id=iothread0"},
+		{"-device", "virtio-scsi-pci,id=scsi0,iothread=iothread0"},
+		{"-drive", "if=none,id=osdisk,file=output.qcow2,format=qcow2,cache=none"},
+		{"-device", "scsi-hd,drive=osdisk,bus=scsi0.0,channel=0,scsi-id=0,lun=0"},
+		{"-drive", "file=ubuntu.iso,format=raw,readonly=on,if=virtio"},
+		{"-drive", "file=seed.iso,format=raw,readonly=on,if=virtio"},
 	} {
 		if !hasArgPair(args, pair[0], pair[1]) {
 			t.Fatalf("qemu args %v missing %s %s", args, pair[0], pair[1])
 		}
+	}
+	if countArgPair(args, "-object", "iothread,id=iothread0") != 1 {
+		t.Fatalf("qemu args %v do not contain exactly one dedicated I/O thread", args)
+	}
+	if countArgPrefix(args, "-device", "virtio-scsi-pci,") != 1 {
+		t.Fatalf("qemu args %v do not contain exactly one VirtIO-SCSI controller", args)
+	}
+	assertNoLegacySCSIDrive(t, args)
+}
+
+func TestQEMUArgsUseVirtioSCSIPCIWithoutIOThread(t *testing.T) {
+	hardware := common.DefaultHardwareConfig()
+	hardware.BootFirmware = common.BootFirmwareBIOS
+	hardware.QEMU.DiskInterface = "scsi"
+	installer := &Installer{
+		ubuntuISO: "ubuntu.iso",
+		imagePath: "output.raw",
+		diskFmt:   "raw",
+		hardware:  hardware,
+	}
+
+	args, err := installer.QEMUArgs("seed.iso", "vmlinuz", "initrd")
+	if err != nil {
+		t.Fatalf("QEMUArgs returned error: %v", err)
+	}
+	if !hasArgPair(args, "-device", "virtio-scsi-pci,id=scsi0") {
+		t.Fatalf("qemu args %v do not contain the VirtIO-SCSI PCI controller", args)
+	}
+	for _, arg := range args {
+		if strings.Contains(arg, "iothread") {
+			t.Fatalf("qemu args %v unexpectedly contain an I/O thread", args)
+		}
+	}
+	assertNoLegacySCSIDrive(t, args)
+}
+
+func TestQEMUArgsSCSIPreservesDiskFormats(t *testing.T) {
+	for _, diskFormat := range []string{"raw", "qcow2", "vmdk"} {
+		t.Run(diskFormat, func(t *testing.T) {
+			hardware := common.DefaultHardwareConfig()
+			hardware.BootFirmware = common.BootFirmwareBIOS
+			hardware.QEMU.DiskInterface = "scsi"
+			installer := &Installer{imagePath: "output." + diskFormat, diskFmt: diskFormat, hardware: hardware}
+
+			args, err := installer.QEMUArgs("seed.iso", "vmlinuz", "initrd")
+			if err != nil {
+				t.Fatalf("QEMUArgs returned error: %v", err)
+			}
+			want := "if=none,id=osdisk,file=output." + diskFormat + ",format=" + diskFormat + ",cache=none"
+			if !hasArgPair(args, "-drive", want) {
+				t.Fatalf("qemu args %v do not preserve %s disk format", args, diskFormat)
+			}
+		})
+	}
+}
+
+func TestBootCommandHintUsesExplicitSCSIDevices(t *testing.T) {
+	hardware := common.DefaultHardwareConfig()
+	hardware.BootFirmware = common.BootFirmwareBIOS
+	hardware.QEMU.DiskInterface = "scsi"
+	hardware.QEMU.SCSIController = "virtio-scsi-single"
+	installer := &Installer{imagePath: "output.qcow2", diskFmt: "qcow2", hardware: hardware}
+
+	hint := installer.bootCommandHint()
+	for _, want := range []string{
+		"-object iothread,id=iothread0",
+		"-device virtio-scsi-pci,id=scsi0,iothread=iothread0",
+		"-drive if=none,id=osdisk,file=output.qcow2,format=qcow2,cache=none",
+		"-device scsi-hd,drive=osdisk,bus=scsi0.0,channel=0,scsi-id=0,lun=0",
+	} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("boot command hint %q does not contain %q", hint, want)
+		}
+	}
+	if strings.Contains(hint, "if=scsi") {
+		t.Fatalf("boot command hint %q contains unsupported if=scsi", hint)
 	}
 }
 
@@ -164,6 +277,8 @@ func TestQEMUArgsUEFIUsesOVMFPFlash(t *testing.T) {
 
 	hardware := common.DefaultHardwareConfig()
 	hardware.BootFirmware = common.BootFirmwareUEFI
+	hardware.QEMU.DiskInterface = "scsi"
+	hardware.QEMU.SCSIController = "virtio-scsi-single"
 	installer := &Installer{
 		ubuntuISO:            "ubuntu.iso",
 		imagePath:            "output.img",
@@ -186,6 +301,10 @@ func TestQEMUArgsUEFIUsesOVMFPFlash(t *testing.T) {
 	if !hasArgPair(args, "-drive", "if=pflash,format=raw,file="+varsPath) {
 		t.Fatalf("uefi qemu args %v do not contain writable OVMF vars pflash", args)
 	}
+	if !hasArgPair(args, "-object", "iothread,id=iothread0") || !hasArgPair(args, "-device", "virtio-scsi-pci,id=scsi0,iothread=iothread0") {
+		t.Fatalf("uefi qemu args %v do not compose with VirtIO-SCSI arguments", args)
+	}
+	assertNoLegacySCSIDrive(t, args)
 	copied, err := os.ReadFile(varsPath)
 	if err != nil {
 		t.Fatalf("read copied vars file: %v", err)
@@ -365,4 +484,33 @@ func valueAfterArg(args []string, name string) string {
 		}
 	}
 	return ""
+}
+
+func countArgPair(args []string, name, value string) int {
+	count := 0
+	for idx := 0; idx+1 < len(args); idx++ {
+		if args[idx] == name && args[idx+1] == value {
+			count++
+		}
+	}
+	return count
+}
+
+func countArgPrefix(args []string, name, prefix string) int {
+	count := 0
+	for idx := 0; idx+1 < len(args); idx++ {
+		if args[idx] == name && strings.HasPrefix(args[idx+1], prefix) {
+			count++
+		}
+	}
+	return count
+}
+
+func assertNoLegacySCSIDrive(t *testing.T, args []string) {
+	t.Helper()
+	for _, arg := range args {
+		if strings.Contains(arg, "if=scsi") {
+			t.Fatalf("qemu args %v contain unsupported if=scsi", args)
+		}
+	}
 }

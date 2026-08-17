@@ -238,7 +238,7 @@ func TestLoadHardwareConfigDefaults(t *testing.T) {
 	if cfg.DiskSize != "" {
 		t.Fatalf("default DiskSize = %q, want empty", cfg.DiskSize)
 	}
-	if cfg.QEMU.CPUModel != "host" || cfg.QEMU.DiskInterface != "virtio" || cfg.QEMU.ISOInterface != "virtio" {
+	if cfg.QEMU.CPUModel != "host" || cfg.QEMU.DiskInterface != "virtio" || cfg.QEMU.ISOInterface != "virtio" || cfg.QEMU.SCSIController != DefaultQEMUSCSIController {
 		t.Fatalf("default qemu hardware config = %+v", cfg.QEMU)
 	}
 	if cfg.VCenter.SCSIController != "pvscsi" || cfg.VCenter.NetworkAdapter != "vmxnet3" || cfg.VCenter.Network != "" || cfg.VCenter.DiskProvisioning != VCenterDiskProvisioningThickLazyZeroed || cfg.VCenter.Compatibility != "" || cfg.VCenter.GuestOSID != DefaultVCenterGuestOSID || cfg.VCenter.ReserveAllGuestMemory || cfg.VCenter.OutputType != VCenterOutputTypeTemplate {
@@ -261,6 +261,7 @@ qemu:
   cpu_model: " max "
   disk_interface: SCSI
   iso_interface: SATA
+  scsi_controller: VIRTIO-SCSI-SINGLE
 vcenter:
   scsi_controller: LSILOGIC-SAS
   network_adapter: E1000E
@@ -298,7 +299,7 @@ proxmox:
 	if cfg.BootFirmware != BootFirmwareBIOS || cfg.DiskSize != "25G" || cfg.VCPU != 4 || cfg.MemoryMB != 8192 {
 		t.Fatalf("custom hardware config = %+v", cfg)
 	}
-	if cfg.QEMU.CPUModel != "max" || cfg.QEMU.DiskInterface != "scsi" || cfg.QEMU.ISOInterface != "sata" {
+	if cfg.QEMU.CPUModel != "max" || cfg.QEMU.DiskInterface != "scsi" || cfg.QEMU.ISOInterface != "sata" || cfg.QEMU.SCSIController != "virtio-scsi-single" {
 		t.Fatalf("custom qemu hardware config = %+v", cfg.QEMU)
 	}
 	if cfg.VCenter.SCSIController != "lsilogic-sas" || cfg.VCenter.NetworkAdapter != "e1000e" || cfg.VCenter.Network != "VM Network" || cfg.VCenter.DiskProvisioning != VCenterDiskProvisioningThickEagerZeroed || cfg.VCenter.Compatibility != "vmx-21" || cfg.VCenter.GuestOSID != "otherLinux64Guest" || !cfg.VCenter.ReserveAllGuestMemory || cfg.VCenter.OutputType != VCenterOutputTypeVM {
@@ -345,7 +346,7 @@ func TestLoadHardwareConfigPartialKeepsDefaults(t *testing.T) {
 	if cfg.VCPU != 2 || cfg.MemoryMB != 2048 {
 		t.Fatalf("partial config did not keep CPU/memory defaults: %+v", cfg)
 	}
-	if cfg.QEMU.CPUModel != "host" || cfg.QEMU.DiskInterface != "virtio" || cfg.QEMU.ISOInterface != "virtio" {
+	if cfg.QEMU.CPUModel != "host" || cfg.QEMU.DiskInterface != "virtio" || cfg.QEMU.ISOInterface != "virtio" || cfg.QEMU.SCSIController != DefaultQEMUSCSIController {
 		t.Fatalf("partial config did not keep qemu defaults: %+v", cfg.QEMU)
 	}
 	if cfg.VCenter.SCSIController != "pvscsi" || cfg.VCenter.NetworkAdapter != "vmxnet3" || cfg.VCenter.Network != "" || cfg.VCenter.DiskProvisioning != VCenterDiskProvisioningThickLazyZeroed || cfg.VCenter.Compatibility != "" || cfg.VCenter.GuestOSID != DefaultVCenterGuestOSID || cfg.VCenter.ReserveAllGuestMemory || cfg.VCenter.OutputType != VCenterOutputTypeTemplate {
@@ -353,6 +354,37 @@ func TestLoadHardwareConfigPartialKeepsDefaults(t *testing.T) {
 	}
 	if cfg.Proxmox.Bridge != "" || cfg.Proxmox.NetworkAdapter != DefaultProxmoxNetworkAdapter || cfg.Proxmox.SCSIController != DefaultProxmoxSCSIController || cfg.Proxmox.DiskInterface != DefaultProxmoxDiskInterface || cfg.Proxmox.DiskFormat != DefaultProxmoxDiskFormat || cfg.Proxmox.DiskIOThread || cfg.Proxmox.CPUType != DefaultProxmoxCPUType || cfg.Proxmox.Machine != DefaultProxmoxMachine || cfg.Proxmox.OSType != DefaultProxmoxOSType || cfg.Proxmox.EFIType != DefaultProxmoxEFIType || cfg.Proxmox.PreEnrolledKeys || cfg.Proxmox.OutputType != ProxmoxOutputTypeTemplate {
 		t.Fatalf("partial config did not keep proxmox defaults: %+v", cfg.Proxmox)
+	}
+}
+
+func TestLoadHardwareConfigSCSIDefaultsController(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hardware.yaml")
+	data := []byte("disk_size: 20G\nqemu:\n  disk_interface: scsi\n")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("write hardware config: %v", err)
+	}
+
+	cfg, err := LoadHardwareConfig(path)
+	if err != nil {
+		t.Fatalf("LoadHardwareConfig returned error: %v", err)
+	}
+	if cfg.QEMU.SCSIController != DefaultQEMUSCSIController {
+		t.Fatalf("default QEMU SCSI controller = %q, want %q", cfg.QEMU.SCSIController, DefaultQEMUSCSIController)
+	}
+}
+
+func TestLoadHardwareConfigRejectsEmptyQEMUSCSIController(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hardware.yaml")
+	data := []byte("disk_size: 20G\nqemu:\n  disk_interface: scsi\n  scsi_controller: \"\"\n")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("write hardware config: %v", err)
+	}
+
+	_, err := LoadHardwareConfig(path)
+	if err == nil || !strings.Contains(err.Error(), "qemu.scsi_controller must not be empty") {
+		t.Fatalf("LoadHardwareConfig error for empty QEMU SCSI controller = %v", err)
 	}
 }
 
@@ -391,6 +423,26 @@ func TestHardwareConfigValidationRejectsInvalidValues(t *testing.T) {
 	cfg.VCPU = 0
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Validate returned nil error for invalid vcpu")
+	}
+
+	cfg = validHardwareConfig()
+	cfg.QEMU.DiskInterface = "scsi"
+	cfg.QEMU.SCSIController = ""
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "qemu.scsi_controller") {
+		t.Fatalf("Validate error for missing QEMU SCSI controller = %v", err)
+	}
+
+	cfg = validHardwareConfig()
+	cfg.QEMU.DiskInterface = "scsi"
+	cfg.QEMU.SCSIController = "lsi"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "qemu.scsi_controller") {
+		t.Fatalf("Validate error for invalid QEMU SCSI controller = %v", err)
+	}
+
+	cfg = validHardwareConfig()
+	cfg.QEMU.ISOInterface = "scsi"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "qemu.iso_interface scsi is not supported") {
+		t.Fatalf("Validate error for QEMU SCSI ISO interface = %v", err)
 	}
 
 	cfg = validHardwareConfig()
