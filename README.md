@@ -18,7 +18,7 @@ resulting image into your virtualization platform as a template.
 
 ## Requirements
 
-- Go 1.26 or newer
+- Go 1.27 or newer
 - `qemu-system-x86_64`
 - `qemu-img` when creating `qcow2` or `vmdk` images
 - OVMF UEFI firmware for the default `boot_firmware: uefi` hardware config
@@ -625,11 +625,11 @@ ubuntu_versions:
     iso_url: "https://releases.ubuntu.com/22.04/ubuntu-22.04.5-live-server-amd64.iso"
     sha256: "9bc6028870aef3f74f4e16b900008179e78b130e6b0b9a140635434a46aa98b0"
   - name: "24.04"
-    iso_url: "https://releases.ubuntu.com/24.04/ubuntu-24.04.4-live-server-amd64.iso"
-    sha256: "e907d92eeec9df64163a7e454cbc8d7755e8ddc7ed42f99dbc80c40f1a138433"
+    iso_url: "https://releases.ubuntu.com/24.04/ubuntu-24.04.5-live-server-amd64.iso"
+    sha256: "97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8"
   - name: "26.04"
-    iso_url: "https://releases.ubuntu.com/26.04/ubuntu-26.04-live-server-amd64.iso"
-    sha256: "dec49008a71f6098d0bcfc822021f4d042d5f2db279e4d75bdd981304f1ca5d9"
+    iso_url: "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-live-server-amd64.iso"
+    sha256: "cc8a95cde20f6ced61a322420de00f10cc3c90ced545daa46cb9c1a117f1d927"
 ```
 
 The runner downloads and caches ISOs under `.e2e-cache/isos`, builds

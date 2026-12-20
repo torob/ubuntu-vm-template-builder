@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	diskfs "github.com/diskfs/go-diskfs"
+	"github.com/diskfs/go-diskfs/disk"
+	"github.com/diskfs/go-diskfs/filesystem"
+	"github.com/diskfs/go-diskfs/filesystem/iso9660"
+	"go.yaml.in/yaml/v4"
 
 	"ubuntu-vm-template-builder/internal/common"
 )
@@ -106,6 +111,27 @@ autoinstall:
 	}
 	if commands[len(commands)-1] != "echo user command" {
 		t.Fatalf("user late-command was not preserved last: %#v", commands)
+	}
+}
+
+func TestTransformUserDataKeepsLongCommandsOnOneLine(t *testing.T) {
+	longCommand := "curtin in-target --target=/target -- grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=ubuntu --removable --recheck"
+	original := []byte("#cloud-config\nautoinstall:\n  version: 1\n  late-commands:\n    - " + longCommand + "\n")
+	install := InstallConfig{
+		Packages: []string{"git"},
+		Sources:  []RepositorySource{{Suite: "noble", Components: []string{"main"}}},
+	}
+
+	transformed, err := TransformUserData(original, install)
+	if err != nil {
+		t.Fatalf("TransformUserData returned error: %v", err)
+	}
+	text := string(transformed)
+	if !strings.Contains(text, "\n    - "+longCommand+"\n") {
+		t.Fatalf("transformed user-data wrapped or re-indented the long late-command:\n%s", text)
+	}
+	if !strings.Contains(text, "\n  version: 1\n") {
+		t.Fatalf("transformed user-data does not use two-space indentation:\n%s", text)
 	}
 }
 
@@ -512,4 +538,59 @@ func writePlainFile(path, data string) {
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		panic(err)
 	}
+}
+
+func TestDetectISOCodenameReadsDistsReleaseFiles(t *testing.T) {
+	isoPath := writeTestISO(t, map[string]string{
+		"/dists/noble/Release":  "Origin: Ubuntu\nSuite: noble\nCodename: noble\n",
+		"/dists/stable/Release": "Codename: ignored\n",
+	})
+
+	codename, err := DetectISOCodename(isoPath)
+	if err != nil {
+		t.Fatalf("DetectISOCodename returned error: %v", err)
+	}
+	if codename != "noble" {
+		t.Fatalf("DetectISOCodename = %q, want noble", codename)
+	}
+}
+
+func writeTestISO(t *testing.T, files map[string]string) string {
+	t.Helper()
+	isoPath := filepath.Join(t.TempDir(), "test.iso")
+	d, err := diskfs.Create(isoPath, 10*1024*1024, diskfs.SectorSizeDefault)
+	if err != nil {
+		t.Fatalf("create test ISO: %v", err)
+	}
+	defer d.Close()
+	d.LogicalBlocksize = 2048
+
+	fs, err := d.CreateFilesystem(disk.FilesystemSpec{Partition: 0, FSType: filesystem.TypeISO9660, VolumeLabel: "TEST"})
+	if err != nil {
+		t.Fatalf("create test ISO filesystem: %v", err)
+	}
+	defer fs.Close()
+	for name, content := range files {
+		if err := fs.Mkdir(path.Dir(name)); err != nil {
+			t.Fatalf("create test ISO directory for %s: %v", name, err)
+		}
+		file, err := fs.OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+		if err != nil {
+			t.Fatalf("create test ISO file %s: %v", name, err)
+		}
+		if _, err := file.Write([]byte(content)); err != nil {
+			t.Fatalf("write test ISO file %s: %v", name, err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatalf("close test ISO file %s: %v", name, err)
+		}
+	}
+	isoFS, ok := fs.(*iso9660.FileSystem)
+	if !ok {
+		t.Fatal("test ISO filesystem is not ISO9660")
+	}
+	if err := isoFS.Finalize(iso9660.FinalizeOptions{RockRidge: true, VolumeIdentifier: "TEST"}); err != nil {
+		t.Fatalf("finalize test ISO: %v", err)
+	}
+	return isoPath
 }

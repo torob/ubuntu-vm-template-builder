@@ -2,9 +2,15 @@ package common
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	diskfs "github.com/diskfs/go-diskfs"
+	"github.com/diskfs/go-diskfs/disk"
+	"github.com/diskfs/go-diskfs/filesystem"
+	"github.com/diskfs/go-diskfs/filesystem/iso9660"
 )
 
 func TestValidateUserDataReturnsHostname(t *testing.T) {
@@ -542,4 +548,81 @@ func validHardwareConfig() HardwareConfig {
 	cfg := DefaultHardwareConfig()
 	cfg.DiskSize = "20G"
 	return cfg
+}
+
+func TestResolveISOPathCaseInsensitiveFindsNestedPaths(t *testing.T) {
+	isoPath := writeTestISO(t, map[string]string{
+		"/casper/vmlinuz":      "kernel",
+		"/dists/noble/Release": "Codename: noble\n",
+	})
+	isoFS, closeFn, err := OpenISOFilesystem(isoPath)
+	if err != nil {
+		t.Fatalf("OpenISOFilesystem returned error: %v", err)
+	}
+	defer closeFn()
+
+	for input, want := range map[string]string{
+		"/CASPER/VMLINUZ":      "/casper/vmlinuz",
+		"casper/VMLinuz":       "/casper/vmlinuz",
+		"/Dists/NOBLE/release": "/dists/noble/Release",
+	} {
+		got, err := ResolveISOPathCaseInsensitive(isoFS, input)
+		if err != nil {
+			t.Fatalf("ResolveISOPathCaseInsensitive(%q) returned error: %v", input, err)
+		}
+		if got != want {
+			t.Fatalf("ResolveISOPathCaseInsensitive(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if _, err := ResolveISOPathCaseInsensitive(isoFS, "/casper/missing"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("ResolveISOPathCaseInsensitive for a missing path returned %v, want not found error", err)
+	}
+
+	data, err := ReadISOFile(isoPath, "/CASPER/VMLINUZ")
+	if err != nil {
+		t.Fatalf("ReadISOFile returned error: %v", err)
+	}
+	if string(data) != "kernel" {
+		t.Fatalf("ReadISOFile = %q, want kernel", data)
+	}
+}
+
+func writeTestISO(t *testing.T, files map[string]string) string {
+	t.Helper()
+	isoPath := filepath.Join(t.TempDir(), "test.iso")
+	d, err := diskfs.Create(isoPath, 10*1024*1024, diskfs.SectorSizeDefault)
+	if err != nil {
+		t.Fatalf("create test ISO: %v", err)
+	}
+	defer d.Close()
+	d.LogicalBlocksize = 2048
+
+	fs, err := d.CreateFilesystem(disk.FilesystemSpec{Partition: 0, FSType: filesystem.TypeISO9660, VolumeLabel: "TEST"})
+	if err != nil {
+		t.Fatalf("create test ISO filesystem: %v", err)
+	}
+	defer fs.Close()
+	for name, content := range files {
+		if err := fs.Mkdir(path.Dir(name)); err != nil {
+			t.Fatalf("create test ISO directory for %s: %v", name, err)
+		}
+		file, err := fs.OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+		if err != nil {
+			t.Fatalf("create test ISO file %s: %v", name, err)
+		}
+		if _, err := file.Write([]byte(content)); err != nil {
+			t.Fatalf("write test ISO file %s: %v", name, err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatalf("close test ISO file %s: %v", name, err)
+		}
+	}
+	isoFS, ok := fs.(*iso9660.FileSystem)
+	if !ok {
+		t.Fatal("test ISO filesystem is not ISO9660")
+	}
+	if err := isoFS.Finalize(iso9660.FinalizeOptions{RockRidge: true, VolumeIdentifier: "TEST"}); err != nil {
+		t.Fatalf("finalize test ISO: %v", err)
+	}
+	return isoPath
 }

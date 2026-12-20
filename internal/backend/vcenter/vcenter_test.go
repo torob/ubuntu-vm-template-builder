@@ -20,7 +20,7 @@ import (
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 
 	"ubuntu-vm-template-builder/internal/common"
 	"ubuntu-vm-template-builder/internal/offlineapt"

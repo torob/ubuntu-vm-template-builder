@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 
 	"ubuntu-vm-template-builder/internal/common"
 	"ubuntu-vm-template-builder/internal/isoutil"
@@ -168,13 +168,15 @@ func TransformUserDataWithOptions(userData []byte, options Options) ([]byte, err
 	}
 
 	var out bytes.Buffer
-	encoder := yaml.NewEncoder(&out)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&root); err != nil {
-		_ = encoder.Close()
+	dumper, err := yaml.NewDumper(&out, yaml.WithV3Defaults(), yaml.WithIndent(2), yaml.WithLineWidth(-1))
+	if err != nil {
+		return nil, fmt.Errorf("create YAML encoder: %w", err)
+	}
+	if err := dumper.Dump(&root); err != nil {
+		_ = dumper.Close()
 		return nil, fmt.Errorf("encode YAML: %w", err)
 	}
-	if err := encoder.Close(); err != nil {
+	if err := dumper.Close(); err != nil {
 		return nil, fmt.Errorf("finish YAML encoding: %w", err)
 	}
 

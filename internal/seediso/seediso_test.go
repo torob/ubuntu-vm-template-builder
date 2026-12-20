@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 
 	"ubuntu-vm-template-builder/internal/common"
 	"ubuntu-vm-template-builder/internal/isoutil"
@@ -96,6 +96,23 @@ autoinstall:
 	wantCommands = append(wantCommands, BuilderSupportLateCommands()...)
 	if strings.Join(commands, "\n") != strings.Join(wantCommands, "\n") {
 		t.Fatalf("late-commands = %#v, want %#v", commands, wantCommands)
+	}
+}
+
+func TestTransformUserDataKeepsLongCommandsOnOneLine(t *testing.T) {
+	longCommand := "curtin in-target --target=/target -- grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=ubuntu --removable --recheck"
+	original := []byte("#cloud-config\nautoinstall:\n  version: 1\n  late-commands:\n    - " + longCommand + "\n")
+
+	transformed, err := TransformUserDataWithOptions(original, Options{})
+	if err != nil {
+		t.Fatalf("TransformUserDataWithOptions returned error: %v", err)
+	}
+	text := string(transformed)
+	if !strings.Contains(text, "\n    - "+longCommand+"\n") {
+		t.Fatalf("transformed user-data wrapped or re-indented the long late-command:\n%s", text)
+	}
+	if !strings.Contains(text, "\n  version: 1\n") {
+		t.Fatalf("transformed user-data does not use two-space indentation:\n%s", text)
 	}
 }
 

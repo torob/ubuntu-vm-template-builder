@@ -24,7 +24,7 @@ import (
 	"syscall"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 
 	"ubuntu-vm-template-builder/internal/qemulog"
 )
@@ -534,11 +534,11 @@ func findGo() (string, error) {
 		if !isExecutable(candidate) {
 			continue
 		}
-		if goCommandAtLeast(candidate, 1, 26) {
+		if goCommandAtLeast(candidate, 1, 27) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("Go 1.26 or newer not found under $HOME/.tools or PATH")
+	return "", fmt.Errorf("Go 1.27 or newer not found under $HOME/.tools or PATH")
 }
 
 func compareGoVersionPath(a, b string) int {

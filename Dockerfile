@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.2-bookworm AS builder
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-trixie AS builder
 
 WORKDIR /src
 

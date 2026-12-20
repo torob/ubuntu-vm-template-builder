@@ -14,7 +14,7 @@ import (
 
 	diskfs "github.com/diskfs/go-diskfs"
 	"github.com/diskfs/go-diskfs/filesystem/iso9660"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const (
@@ -782,7 +782,9 @@ func ResolveISOPathCaseInsensitive(isoFS *iso9660.FileSystem, sourcePath string)
 	parts := strings.Split(trimmed, "/")
 	canonicalParts := make([]string, 0, len(parts))
 
-	currentPath := "/"
+	// iso9660.FileSystem.ReadDir accepts only io/fs paths: the root is "."
+	// and paths have no leading slash.
+	currentPath := "."
 	for idx, part := range parts {
 		if part == "" {
 			continue
@@ -805,7 +807,7 @@ func ResolveISOPathCaseInsensitive(isoFS *iso9660.FileSystem, sourcePath string)
 
 		canonicalParts = append(canonicalParts, match)
 		if idx < len(parts)-1 {
-			currentPath = "/" + strings.Join(canonicalParts, "/")
+			currentPath = strings.Join(canonicalParts, "/")
 		}
 	}
 
