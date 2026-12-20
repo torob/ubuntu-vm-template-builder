@@ -1,11 +1,15 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	diskfs "github.com/diskfs/go-diskfs"
+	"github.com/diskfs/go-diskfs/filesystem/iso9660"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -213,13 +217,184 @@ func TestShellQuote(t *testing.T) {
 }
 
 func TestBootQEMUArgsUseHostCPU(t *testing.T) {
-	args, err := bootQEMUArgs(t.TempDir(), "image.raw", diskFormatRaw, bootModeBIOS, 2222)
+	seedPath := filepath.Join(t.TempDir(), "boot-seed.iso")
+	args, err := bootQEMUArgs(t.TempDir(), "image.raw", diskFormatRaw, bootModeBIOS, seedPath, 2222)
 	if err != nil {
 		t.Fatalf("bootQEMUArgs returned error: %v", err)
 	}
 	if !hasArgPair(args, "-cpu", "host") {
 		t.Fatalf("boot qemu args %v do not use host CPU model", args)
 	}
+}
+
+func TestBootQEMUArgsAttachSeedISO(t *testing.T) {
+	seedPath := filepath.Join(t.TempDir(), "boot-seed.iso")
+	args, err := bootQEMUArgs(t.TempDir(), "image.raw", diskFormatRaw, bootModeBIOS, seedPath, 2222)
+	if err != nil {
+		t.Fatalf("bootQEMUArgs returned error: %v", err)
+	}
+	wantDrive := "file=" + seedPath + ",format=raw,readonly=on,if=virtio"
+	if !hasArgPair(args, "-drive", wantDrive) {
+		t.Fatalf("boot qemu args %v missing seed drive %q", args, wantDrive)
+	}
+
+	if _, err := bootQEMUArgs(t.TempDir(), "image.raw", diskFormatRaw, bootModeBIOS, "", 2222); err == nil {
+		t.Fatal("bootQEMUArgs with empty seed path returned nil error")
+	}
+}
+
+func TestGenerateBootUserDataIsValidYAML(t *testing.T) {
+	const (
+		hostname  = "e2e-22-04-raw-bios"
+		publicKey = "ssh-ed25519 AAAATEST ubuntu-vm-template-builder-e2e"
+	)
+
+	data := generateBootUserData(hostname, publicKey)
+	if !strings.HasPrefix(data, "#cloud-config\n") {
+		t.Fatalf("boot user-data missing #cloud-config header:\n%s", data)
+	}
+	if strings.Contains(data, "NOPASSWD") {
+		t.Fatalf("boot user-data must not disable sudo password:\n%s", data)
+	}
+
+	var parsed struct {
+		Hostname  string `yaml:"hostname"`
+		SSHPwAuth bool   `yaml:"ssh_pwauth"`
+		Users     []struct {
+			Name              string   `yaml:"name"`
+			Groups            []string `yaml:"groups"`
+			Shell             string   `yaml:"shell"`
+			LockPasswd        bool     `yaml:"lock_passwd"`
+			Passwd            string   `yaml:"passwd"`
+			SSHAuthorizedKeys []string `yaml:"ssh_authorized_keys"`
+			Sudo              string   `yaml:"sudo"`
+		} `yaml:"users"`
+	}
+	if err := yaml.Unmarshal([]byte(data), &parsed); err != nil {
+		t.Fatalf("generated boot user-data is not valid YAML: %v\n%s", err, data)
+	}
+	if parsed.Hostname != hostname {
+		t.Fatalf("hostname = %q, want %q", parsed.Hostname, hostname)
+	}
+	if !parsed.SSHPwAuth {
+		t.Fatal("ssh_pwauth = false, want true")
+	}
+	if len(parsed.Users) != 1 {
+		t.Fatalf("users count = %d, want 1", len(parsed.Users))
+	}
+	user := parsed.Users[0]
+	if user.Name != guestUsername {
+		t.Fatalf("user.name = %q, want %q", user.Name, guestUsername)
+	}
+	if !reflect.DeepEqual(user.Groups, []string{"sudo"}) {
+		t.Fatalf("user.groups = %v, want [sudo]", user.Groups)
+	}
+	if user.Shell != "/bin/bash" {
+		t.Fatalf("user.shell = %q, want /bin/bash", user.Shell)
+	}
+	if user.LockPasswd {
+		t.Fatal("user.lock_passwd = true, want false")
+	}
+	if user.Passwd != guestPasswordHash {
+		t.Fatalf("user.passwd = %q, want %q", user.Passwd, guestPasswordHash)
+	}
+	if !reflect.DeepEqual(user.SSHAuthorizedKeys, []string{publicKey}) {
+		t.Fatalf("user.ssh_authorized_keys = %v, want [%q]", user.SSHAuthorizedKeys, publicKey)
+	}
+	if user.Sudo != "" {
+		t.Fatalf("user.sudo = %q, want empty", user.Sudo)
+	}
+}
+
+func TestCreateBootSeedISO(t *testing.T) {
+	const (
+		hostname  = "e2e-24-04-qcow2-uefi"
+		publicKey = "ssh-ed25519 AAAATEST ubuntu-vm-template-builder-e2e"
+	)
+
+	caseDir := t.TempDir()
+	seedPath, err := createBootSeedISO(caseDir, hostname, publicKey)
+	if err != nil {
+		t.Fatalf("createBootSeedISO returned error: %v", err)
+	}
+	if seedPath != filepath.Join(caseDir, "boot-seed.iso") {
+		t.Fatalf("seedPath = %q, want %q", seedPath, filepath.Join(caseDir, "boot-seed.iso"))
+	}
+
+	d, err := diskfs.Open(seedPath, diskfs.WithOpenMode(diskfs.ReadOnly))
+	if err != nil {
+		t.Fatalf("open boot seed ISO: %v", err)
+	}
+	defer d.Close()
+
+	fs, err := d.GetFilesystem(0)
+	if err != nil {
+		t.Fatalf("get ISO filesystem: %v", err)
+	}
+	defer fs.Close()
+
+	isoFS, ok := fs.(*iso9660.FileSystem)
+	if !ok {
+		t.Fatalf("filesystem type = %T, want *iso9660.FileSystem", fs)
+	}
+	if gotLabel := strings.TrimRight(isoFS.Label(), " \x00"); gotLabel != bootSeedVolumeID {
+		t.Fatalf("volume label = %q, want %q", gotLabel, bootSeedVolumeID)
+	}
+
+	entries, err := isoFS.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read ISO root dir: %v", err)
+	}
+	names := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	for _, wantName := range []string{"user-data", "meta-data"} {
+		if !names[wantName] {
+			t.Fatalf("ISO root entries %v missing Rock Ridge entry %q", names, wantName)
+		}
+	}
+
+	gotUserData := readBootISOFile(t, isoFS, "/user-data")
+	wantUserData := generateBootUserData(hostname, publicKey)
+	if gotUserData != wantUserData {
+		t.Fatalf("user-data mismatch:\ngot:\n%s\nwant:\n%s", gotUserData, wantUserData)
+	}
+
+	gotMetaData := readBootISOFile(t, isoFS, "/meta-data")
+	wantMetaData := generateBootMetaData(hostname)
+	if gotMetaData != wantMetaData {
+		t.Fatalf("meta-data mismatch:\ngot:\n%s\nwant:\n%s", gotMetaData, wantMetaData)
+	}
+
+	var parsedMeta struct {
+		InstanceID    string `yaml:"instance-id"`
+		LocalHostname string `yaml:"local-hostname"`
+	}
+	if err := yaml.Unmarshal([]byte(gotMetaData), &parsedMeta); err != nil {
+		t.Fatalf("meta-data is not valid YAML: %v\n%s", err, gotMetaData)
+	}
+	if parsedMeta.InstanceID != "iid-"+hostname+"-boot" {
+		t.Fatalf("instance-id = %q, want %q", parsedMeta.InstanceID, "iid-"+hostname+"-boot")
+	}
+	if parsedMeta.LocalHostname != hostname {
+		t.Fatalf("local-hostname = %q, want %q", parsedMeta.LocalHostname, hostname)
+	}
+}
+
+func readBootISOFile(t *testing.T, isoFS *iso9660.FileSystem, filePath string) string {
+	t.Helper()
+	file, err := isoFS.OpenFile(filePath, os.O_RDONLY)
+	if err != nil {
+		t.Fatalf("open %s in ISO: %v", filePath, err)
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatalf("read %s in ISO: %v", filePath, err)
+	}
+	return string(data)
 }
 
 func hasArgPair(args []string, name, value string) bool {

@@ -636,8 +636,11 @@ The runner downloads and caches ISOs under `.e2e-cache/isos`, builds
 `./ubuntu-vm-template-builder`, creates one isolated run directory under
 `.e2e-runs`, and executes every `ubuntu_versions x disk_formats x boot_modes`
 case. Each case generates its own autoinstall YAML and SSH key, installs the
-image, boots it with QEMU, then verifies SSH login, hostname, sudo password,
-authorized key, and the expected BIOS or UEFI boot layout.
+image, and boots it with QEMU. Because the template removes the installer
+identity, the runner attaches a NoCloud seed ISO at boot to create the test
+user, as a virtualization platform does at clone time. It then verifies SSH
+login, hostname, sudo password, authorized key, and the expected BIOS or UEFI
+boot layout.
 
 Before running, it checks the host tools it needs: QEMU, KVM access, `ssh`,
 `ssh-keygen`, `qemu-img` when needed, and OVMF when UEFI cases are selected.
@@ -652,4 +655,4 @@ go run ./cmd/e2e-matrix --config e2e.config.yaml --keep none
 
 `keep` can be `all`, `failures`, or `none`. The default is `failures`, which
 keeps failed case directories with `install.log`, `boot.log`, generated
-user-data, SSH key, and disk image for inspection.
+user-data, boot seed ISO, SSH key, and disk image for inspection.

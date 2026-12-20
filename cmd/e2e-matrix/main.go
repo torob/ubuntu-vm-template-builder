@@ -24,6 +24,10 @@ import (
 	"syscall"
 	"time"
 
+	diskfs "github.com/diskfs/go-diskfs"
+	"github.com/diskfs/go-diskfs/disk"
+	"github.com/diskfs/go-diskfs/filesystem"
+	"github.com/diskfs/go-diskfs/filesystem/iso9660"
 	"go.yaml.in/yaml/v4"
 
 	"ubuntu-vm-template-builder/internal/qemulog"
@@ -46,6 +50,9 @@ const (
 	guestUsername     = "e2euser"
 	guestPassword     = "E2ePassword1!"
 	guestPasswordHash = "$6$e2etest$d/P5M0cvmjePuTYQQiElR3ZZ5nK0az0Ru4MGeEhLLi7YkWHCzt06INR3iZtUr4REGc7Ix02w5bvm56Yb5BXcv."
+
+	bootSeedISOSizeBytes int64 = 8 * 1024 * 1024
+	bootSeedVolumeID           = "CIDATA"
 
 	installTimeout = 90 * time.Minute
 	bootTimeout    = 25 * time.Minute
@@ -910,7 +917,12 @@ func (r matrixRunner) verifyBoot(ctx context.Context, caseDir, imagePath, keyPat
 	}
 	defer logFile.Close()
 
-	args, err := bootQEMUArgs(caseDir, imagePath, testCase.DiskFormat, testCase.BootMode, port)
+	seedISOPath, err := createBootSeedISO(caseDir, hostname, publicKey)
+	if err != nil {
+		return err
+	}
+
+	args, err := bootQEMUArgs(caseDir, imagePath, testCase.DiskFormat, testCase.BootMode, seedISOPath, port)
 	if err != nil {
 		return err
 	}
@@ -985,7 +997,11 @@ func (r matrixRunner) verifyBoot(ctx context.Context, caseDir, imagePath, keyPat
 	return nil
 }
 
-func bootQEMUArgs(caseDir, imagePath, diskFormat, bootMode string, sshPort int) ([]string, error) {
+func bootQEMUArgs(caseDir, imagePath, diskFormat, bootMode, seedISOPath string, sshPort int) ([]string, error) {
+	if strings.TrimSpace(seedISOPath) == "" {
+		return nil, errors.New("boot seed ISO path is required")
+	}
+
 	args := []string{
 		"--enable-kvm",
 		"-cpu", "host",
@@ -1013,10 +1029,92 @@ func bootQEMUArgs(caseDir, imagePath, diskFormat, bootMode string, sshPort int) 
 
 	args = append(args,
 		"-drive", fmt.Sprintf("file=%s,format=%s,if=virtio", imagePath, diskFormat),
+		"-drive", fmt.Sprintf("file=%s,format=raw,readonly=on,if=virtio", seedISOPath),
 		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:22", sshPort),
 		"-device", "virtio-net-pci,netdev=net0",
 	)
 	return args, nil
+}
+
+func createBootSeedISO(caseDir, hostname, publicKey string) (string, error) {
+	seedPath := filepath.Join(caseDir, "boot-seed.iso")
+	if err := os.Remove(seedPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("remove existing boot seed ISO: %w", err)
+	}
+
+	d, err := diskfs.Create(seedPath, bootSeedISOSizeBytes, diskfs.SectorSizeDefault)
+	if err != nil {
+		return "", fmt.Errorf("create boot seed ISO image: %w", err)
+	}
+	defer d.Close()
+
+	d.LogicalBlocksize = 2048
+
+	fs, err := d.CreateFilesystem(disk.FilesystemSpec{
+		Partition:   0,
+		FSType:      filesystem.TypeISO9660,
+		VolumeLabel: bootSeedVolumeID,
+	})
+	if err != nil {
+		return "", fmt.Errorf("create boot seed ISO9660 filesystem: %w", err)
+	}
+	defer fs.Close()
+
+	if err := writeISOFile(fs, "/user-data", []byte(generateBootUserData(hostname, publicKey))); err != nil {
+		return "", err
+	}
+	if err := writeISOFile(fs, "/meta-data", []byte(generateBootMetaData(hostname))); err != nil {
+		return "", err
+	}
+
+	isoFS, ok := fs.(*iso9660.FileSystem)
+	if !ok {
+		return "", errors.New("created boot seed filesystem is not ISO9660")
+	}
+	if err := isoFS.Finalize(iso9660.FinalizeOptions{
+		RockRidge:        true,
+		VolumeIdentifier: bootSeedVolumeID,
+	}); err != nil {
+		return "", fmt.Errorf("finalize boot seed ISO: %w", err)
+	}
+
+	return seedPath, nil
+}
+
+func writeISOFile(fs filesystem.FileSystem, filePath string, data []byte) error {
+	file, err := fs.OpenFile(filePath, os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	if err != nil {
+		return fmt.Errorf("open %s in boot seed ISO: %w", filePath, err)
+	}
+	if len(data) > 0 {
+		if _, err := file.Write(data); err != nil {
+			file.Close()
+			return fmt.Errorf("write %s in boot seed ISO: %w", filePath, err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close %s in boot seed ISO: %w", filePath, err)
+	}
+	return nil
+}
+
+func generateBootMetaData(hostname string) string {
+	return fmt.Sprintf("instance-id: iid-%s-boot\nlocal-hostname: %s\n", hostname, hostname)
+}
+
+func generateBootUserData(hostname, publicKey string) string {
+	return fmt.Sprintf(`#cloud-config
+hostname: %s
+ssh_pwauth: true
+users:
+  - name: %s
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: false
+    passwd: %q
+    ssh_authorized_keys:
+      - %q
+`, hostname, guestUsername, guestPasswordHash, publicKey)
 }
 
 func findOVMFFirmware() (ovmfFirmware, error) {
